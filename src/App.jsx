@@ -5,9 +5,13 @@ import CryptoJS from "crypto-js";
 function App() {
   const [users, setUsers] = useState([]);
   const [currentUser, setCurrentUser] = useState(null);
-  const [inputUser, setInputUser] = useState("");
+  const [inputEmail, setInputEmail] = useState(""); // username -> email
   const [inputPassword, setInputPassword] = useState("");
   const [isLoginMode, setIsLoginMode] = useState(true);
+  const [isForgotMode, setIsForgotMode] = useState(false); // new
+  const [recoveryInput, setRecoveryInput] = useState(""); // new
+  const [newMasterPassword, setNewMasterPassword] = useState(""); // new
+  const [showRecoveryKey, setShowRecoveryKey] = useState(""); // new: signup pe dikhane k liye
   const [toast, setToast] = useState("");
   const [deletingId, setDeletingId] = useState(null);
 
@@ -32,6 +36,7 @@ function App() {
       return JSON.parse(bytes.toString(CryptoJS.enc.Utf8));
     } catch { return null; }
   };
+  const generateRecoveryKey = () => CryptoJS.lib.WordArray.random(16).toString(); // 32 char key
 
   const resetLogoutTimer = () => {
     if (logoutTimerRef.current) clearTimeout(logoutTimerRef.current);
@@ -50,7 +55,7 @@ function App() {
     const loggedInKey = localStorage.getItem("currentKey");
     if (loggedInUser && loggedInKey) {
       setCurrentUser(loggedInUser);
-      const userData = savedUsers.find((u) => u.username === loggedInUser);
+      const userData = savedUsers.find((u) => u.email === loggedInUser);
       if (userData) {
         const decryptedVault = decryptData(userData.encryptedVault, loggedInKey);
         setPasswords(decryptedVault || []);
@@ -65,7 +70,7 @@ function App() {
       const allUsersFromStorage = JSON.parse(localStorage.getItem("allUsers")) || [];
       const loggedInKey = localStorage.getItem("currentKey");
       const encryptedVault = encryptData(passwords, loggedInKey);
-      const updatedUsers = allUsersFromStorage.map((u) => u.username === currentUser? {...u, encryptedVault, darkMode } : u);
+      const updatedUsers = allUsersFromStorage.map((u) => u.email === currentUser? {...u, encryptedVault, darkMode } : u);
       localStorage.setItem("allUsers", JSON.stringify(updatedUsers));
       setUsers(updatedUsers);
     }
@@ -84,28 +89,63 @@ function App() {
     };
   }, [currentUser]);
 
-  const showToast = (msg) => { setToast(msg); setTimeout(() => setToast(""), 2000); };
+  const showToast = (msg) => { setToast(msg); setTimeout(() => setToast(""), 3000); };
 
   const handleAuth = () => {
-    if (inputUser === "" || inputPassword === "") return showToast("Sab fields bharo");
+    if (inputEmail === "" || inputPassword === "") return showToast("Sab fields bharo");
     if (isLoginMode) {
-      const user = users.find((u) => u.username === inputUser);
+      const user = users.find((u) => u.email === inputEmail);
       if (user) {
         const decryptedVault = decryptData(user.encryptedVault, inputPassword);
         if (decryptedVault!== null) {
-          setCurrentUser(inputUser); localStorage.setItem("currentUser", inputUser); localStorage.setItem("currentKey", inputPassword);
-          setPasswords(decryptedVault || []); setDarkMode(user.darkMode?? true); showToast(`Welcome ${inputUser}`);
+          setCurrentUser(inputEmail); localStorage.setItem("currentUser", inputEmail); localStorage.setItem("currentKey", inputPassword);
+          setPasswords(decryptedVault || []); setDarkMode(user.darkMode?? true); showToast(`Welcome ${inputEmail}`);
         } else { showToast("Master Password Wrong"); }
-      } else { showToast("User Not Find"); }
+      } else { showToast("User Not Found"); }
     } else {
-      if (users.find((u) => u.username === inputUser)) return showToast("User already exists");
+      if (users.find((u) => u.email === inputEmail)) return showToast("User already exists");
+
+      // SIGNUP: Recovery Key generate
+      const recoveryKey = generateRecoveryKey();
       const encryptedVault = encryptData([], inputPassword);
-      const newUser = { username: inputUser, encryptedVault, darkMode: true };
+      const recoveryEncryptedVault = encryptData([], recoveryKey); // khali vault ki backup copy
+
+      const newUser = { email: inputEmail, encryptedVault, recoveryEncryptedVault, darkMode: true };
       const updatedUsers = [...users, newUser]; setUsers(updatedUsers); localStorage.setItem("allUsers", JSON.stringify(updatedUsers));
-      showToast("Account is Created!"); setIsLoginMode(true);
+
+      setShowRecoveryKey(recoveryKey); // user ko dikhao
+      showToast("Account Created! Plz Saved Recovery Key ");
+      setIsLoginMode(true);
     }
-    setInputUser(""); setInputPassword("");
+    setInputEmail(""); setInputPassword("");
   };
+
+  // OPTION 2: FORGET PASSWORD WITH RECOVERY KEY
+  const handleForgotPassword = () => {
+    if (inputEmail === "" || recoveryInput === "" || newMasterPassword === "") return showToast("3no fields bharo");
+
+    const user = users.find((u) => u.email === inputEmail);
+    if (!user) return showToast("User Not Found");
+
+    // 1. Recovery Key se backup vault decrypt karo
+    const decryptedVault = decryptData(user.recoveryEncryptedVault, recoveryInput);
+    if (decryptedVault === null) return showToast("Recovery Key Wrong");
+
+    // 2. Naye master password se main vault encrypt karo
+    const newEncryptedVault = encryptData(decryptedVault, newMasterPassword);
+    // 3. Naye master password se recovery backup bhi update karo
+    const newRecoveryEncryptedVault = encryptData(decryptedVault, recoveryInput);
+
+    const updatedUsers = users.map((u) =>
+      u.email === inputEmail? {...u, encryptedVault: newEncryptedVault, recoveryEncryptedVault: newRecoveryEncryptedVault } : u
+    );
+
+    setUsers(updatedUsers);
+    localStorage.setItem("allUsers", JSON.stringify(updatedUsers));
+    showToast("Your Password is Reset . Data Safe Now");
+    setIsForgotMode(false);
+    setInputEmail(""); setRecoveryInput(""); setNewMasterPassword("");
+  }
 
   const handleLogout = () => {
     setCurrentUser(null); localStorage.removeItem("currentUser"); localStorage.removeItem("currentKey");
@@ -114,7 +154,7 @@ function App() {
 
   const handleDeleteAccount = () => {
     if (window.confirm(`Sure ${currentUser} You wanted to delete Account?`)) {
-      const updatedUsers = users.filter((u) => u.username!== currentUser);
+      const updatedUsers = users.filter((u) => u.email!== currentUser);
       localStorage.setItem("allUsers", JSON.stringify(updatedUsers)); handleLogout(); showToast("Account is deleted ");
     }
   };
@@ -154,11 +194,37 @@ function App() {
 
         {!currentUser && (
           <div className={`p-8 rounded-2xl shadow-2xl glass-card animate-slideUp max-w-md mx-auto mt-10 border ${darkMode? 'border-white/10' : 'border-black/10'}`}>
-            <h2 className="text-3xl font-bold mb-6 text-center bg-gradient-to-r from-purple-400 to-blue-400 bg-clip-text text-transparent">{isLoginMode? "Login" : "Sign Up"}</h2>
-            <input type="text" placeholder="Username" value={inputUser} onChange={(e) => setInputUser(e.target.value)} className={`w-full p-3 mb-4 rounded-lg glass-card border-glow ${inputClasses} outline-none`} />
-            <input type="password" placeholder="Master Password" value={inputPassword} onChange={(e) => setInputPassword(e.target.value)} className={`w-full p-3 mb-6 rounded-lg glass-card border-glow ${inputClasses} outline-none`} />
-            <button onClick={handleAuth} className="w-full btn-premium ripple text-white font-bold py-3 rounded-xl shadow-lg text-lg">{isLoginMode? "Login" : "Sign Up"}</button>
-            <p onClick={() => setIsLoginMode(!isLoginMode)} className="text-center mt-4 text-purple-400 cursor-pointer hover:underline font-medium">{isLoginMode? "Account not find? Sign Up" : "Account is created? Login"}</p>
+
+            {showRecoveryKey && ( // SIGNUP KE BAAD KEY DIKHAO
+              <div className="mb-6 p-4 bg-red-900/50 rounded-xl">
+                <p className="font-bold text-red-400 mb-2">⚠️ Ye Recovery Key save kar lo!</p>
+                <p className="font-mono text-sm break-all bg-black/30 p-2 rounded">{showRecoveryKey}</p>
+                <button onClick={() => {navigator.clipboard.writeText(showRecoveryKey); showToast("Copied!")}} className="mt-2 text-xs btn-premium ripple px-3 py-1">Copy Key</button>
+                <button onClick={() => setShowRecoveryKey("")} className="mt-2 ml-2 text-xs btn-premium ripple px-3 py-1">Done</button>
+              </div>
+            )}
+
+            {isForgotMode? (
+              <>
+                <h2 className="text-3xl font-bold mb-6 text-center bg-gradient-to-r from-purple-400 to-blue-400 bg-clip-text text-transparent">Forget Password</h2>
+                <input type="email" placeholder="Email" value={inputEmail} onChange={(e) => setInputEmail(e.target.value)} className={`w-full p-3 mb-3 rounded-lg glass-card border-glow ${inputClasses} outline-none`} />
+                <input type="text" placeholder="Recovery Key" value={recoveryInput} onChange={(e) => setRecoveryInput(e.target.value)} className={`w-full p-3 mb-3 rounded-lg glass-card border-glow ${inputClasses} outline-none`} />
+                <input type="password" placeholder="Naya Master Password" value={newMasterPassword} onChange={(e) => setNewMasterPassword(e.target.value)} className={`w-full p-3 mb-6 rounded-lg glass-card border-glow ${inputClasses} outline-none`} />
+                <button onClick={handleForgotPassword} className="w-full btn-premium ripple text-white font-bold py-3 rounded-xl shadow-lg text-lg">Reset Password</button>
+                <p onClick={() => setIsForgotMode(false)} className="text-center mt-4 text-purple-400 cursor-pointer hover:underline font-medium">Wapis Login</p>
+              </>
+            ) : (
+              <>
+                <h2 className="text-3xl font-bold mb-6 text-center bg-gradient-to-r from-purple-400 to-blue-400 bg-clip-text text-transparent">{isLoginMode? "Login" : "Sign Up"}</h2>
+                <input type="email" placeholder="Email" value={inputEmail} onChange={(e) => setInputEmail(e.target.value)} className={`w-full p-3 mb-4 rounded-lg glass-card border-glow ${inputClasses} outline-none`} />
+                <input type="password" placeholder="Master Password" value={inputPassword} onChange={(e) => setInputPassword(e.target.value)} className={`w-full p-3 mb-4 rounded-lg glass-card border-glow ${inputClasses} outline-none`} />
+
+                {isLoginMode && <p onClick={() => setIsForgotMode(true)} className="text-right mb-4 text-sm text-purple-400 cursor-pointer hover:underline">Forget Master Password?</p>}
+
+                <button onClick={handleAuth} className="w-full btn-premium ripple text-white font-bold py-3 rounded-xl shadow-lg text-lg">{isLoginMode? "Login" : "Sign Up"}</button>
+                <p onClick={() => setIsLoginMode(!isLoginMode)} className="text-center mt-4 text-purple-400 cursor-pointer hover:underline font-medium">{isLoginMode? "Account not find? Sign Up" : "Account is created? Login"}</p>
+              </>
+            )}
           </div>
         )}
 
@@ -175,7 +241,7 @@ function App() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6 animate-slideUp">
               <div className={`glass-card p-4 rounded-2xl ${darkMode? 'border-white/10' : 'border-black/10'}`}><p className="text-sm opacity-70">Total Passwords</p><p className="text-3xl font-bold bg-gradient-to-r from-purple-400 to-blue-400 bg-clip-text text-transparent">{totalPasswords}</p></div>
               <div className={`glass-card p-4 rounded-2xl ${darkMode? 'border-white/10' : 'border-black/10'}`}><p className="text-sm opacity-70">Security</p><p className="text-2xl font-bold text-green-400">AES-256</p></div>
-              <div className={`glass-card p-4 rounded-2xl ${darkMode? 'border-white/10' : 'border-black/10'}`}><p className="text-sm opacity-70">Auto Lock</p><p className="text-2xl font-bold text-blue-400">2 Min</p></div>
+              <div className={`glass-card p-4 rounded-2xl ${darkMode? 'border-white/10' : 'border-black/10'}`}><p className="text-sm opacity-70">Recovery</p><p className="text-2xl font-bold text-yellow-400">Enabled</p></div>
             </div>
 
             <div className={`p-6 rounded-3xl shadow-2xl mb-6 glass-card ${darkMode? 'border-white/10' : 'border-black/10'}`}>
